@@ -236,7 +236,7 @@ public class OrderService {
         return getOrderById(orderId);
     }
 
-    // PENDING -> PREPARING: Valida disponibilidad y crea reservas activas
+    // PENDING -> PREPARING: Valida disponibilidad y crea las reservas que falten
     private void handleTransitionToPreparing(Order order, ShippingStatus fromStatus, List<OrderDetail> details, User user) {
         if (fromStatus != ShippingStatus.PENDING) {
             throw new BusinessRuleException(
@@ -244,6 +244,9 @@ public class OrderService {
                     "Solo se puede pasar a PREPARING desde el estado PENDING"
             );
         }
+
+        // La tienda online ya reserva el stock al registrar el pedido
+        List<OrderDetail> unreserved = new ArrayList<>();
 
         // Verificar que haya stock disponible (fisico - reservas activas) para cada linea
         for (OrderDetail detail : details) {
@@ -253,6 +256,16 @@ public class OrderService {
                     ReservationStatus.ACTIVE
             );
             int available = variant.getCurrentStock() - reserved;
+
+            boolean alreadyReserved = inventoryReservationRepository.findById(detail.getId())
+                    .filter(res -> res.getStatus() == ReservationStatus.ACTIVE)
+                    .isPresent();
+            if (alreadyReserved) {
+                // La reserva propia no compite contra este mismo pedido
+                available += detail.getQuantity();
+            } else {
+                unreserved.add(detail);
+            }
 
             if (available < detail.getQuantity()) {
                 throw new BusinessRuleException(
@@ -264,7 +277,7 @@ public class OrderService {
         }
 
         // Crear reservas en estado ACTIVE
-        for (OrderDetail detail : details) {
+        for (OrderDetail detail : unreserved) {
             InventoryReservation reservation = new InventoryReservation(detail, user);
             inventoryReservationRepository.save(reservation);
         }
@@ -353,15 +366,15 @@ public class OrderService {
             );
         }
 
-        // Si estaba en PREPARING, liberar las reservas
-        if (fromStatus == ShippingStatus.PREPARING) {
-            for (OrderDetail detail : details) {
-                inventoryReservationRepository.findById(detail.getId()).ifPresent(res -> {
-                    res.setStatus(ReservationStatus.RELEASED);
-                    res.setEndedAt(Instant.now());
-                    inventoryReservationRepository.save(res);
-                });
-            }
+        // Liberar las reservas activas, tambien las creadas en PENDING por la tienda online
+        for (OrderDetail detail : details) {
+            inventoryReservationRepository.findById(detail.getId())
+                    .filter(res -> res.getStatus() == ReservationStatus.ACTIVE)
+                    .ifPresent(res -> {
+                        res.setStatus(ReservationStatus.RELEASED);
+                        res.setEndedAt(Instant.now());
+                        inventoryReservationRepository.save(res);
+                    });
         }
     }
 

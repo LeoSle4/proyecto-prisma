@@ -16,6 +16,8 @@ concurrency:
 
 jobs:
   build:
+    # GitHub Pages belongs to the original repository; forks deploy to Vercel
+    if: github.repository == '0koikoi/proyecto-prisma'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

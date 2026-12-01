@@ -7,7 +7,8 @@ import { defineConfig } from 'vite'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
-  base: '/proyecto-prisma/',
+  // GitHub Pages sirve desde un subdirectorio; Vercel define VITE_BASE_PATH=/
+  base: process.env.VITE_BASE_PATH || '/proyecto-prisma/',
   server: {
     proxy: {
       '/api': {
