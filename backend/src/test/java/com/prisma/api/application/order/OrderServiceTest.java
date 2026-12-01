@@ -212,6 +212,63 @@ class OrderServiceTest {
     }
 
     @Test
+    @DisplayName("PENDING -> PREPARING reuses the reservation created by the online store")
+    void transitionToPreparingReusesExistingReservation() {
+        Order order = new Order("WEB-2026-00001", sampleUser, OrderChannel.TIENDA_ONLINE, "Lucia Morales", "987654321", "Dir", "Ref", DeliveryScope.LOCAL, PaymentMethod.YAPE);
+        order.setId(6L);
+        order.setShippingStatus(ShippingStatus.PENDING);
+
+        // The order takes all the stock, so its own reservation must not count against it
+        OrderDetail detail = new OrderDetail(order, sampleVariant, 10, new BigDecimal("69.90"), new BigDecimal("35.00"));
+        detail.setId(60L);
+
+        InventoryReservation reservation = new InventoryReservation(detail, sampleUser);
+
+        when(orderRepository.findById(6L)).thenReturn(Optional.of(order));
+        when(currentUserProvider.getCurrentUser()).thenReturn(sampleUser);
+        when(orderDetailRepository.findByOrderIdWithVariant(6L)).thenReturn(List.of(detail));
+        when(inventoryReservationRepository.sumReservedQuantityByVariantIdAndStatus(100L, ReservationStatus.ACTIVE)).thenReturn(10);
+        when(inventoryReservationRepository.findById(60L)).thenReturn(Optional.of(reservation));
+
+        com.prisma.api.application.order.dto.UpdateOrderStatusRequest req =
+                new com.prisma.api.application.order.dto.UpdateOrderStatusRequest(ShippingStatus.PREPARING, "Packing", null, null, null, null, null, null);
+
+        orderService.updateOrderStatus(6L, req);
+
+        assertEquals(ShippingStatus.PREPARING, order.getShippingStatus());
+        assertEquals(ReservationStatus.ACTIVE, reservation.getStatus());
+        verify(inventoryReservationRepository, never()).save(any(InventoryReservation.class));
+    }
+
+    @Test
+    @DisplayName("PENDING -> CANCELLED releases the reservation created by the online store")
+    void transitionFromPendingToCancelledReleasesReservations() {
+        Order order = new Order("WEB-2026-00002", sampleUser, OrderChannel.TIENDA_ONLINE, "Lucia Morales", "987654321", "Dir", "Ref", DeliveryScope.LOCAL, PaymentMethod.YAPE);
+        order.setId(7L);
+        order.setShippingStatus(ShippingStatus.PENDING);
+
+        OrderDetail detail = new OrderDetail(order, sampleVariant, 1, new BigDecimal("69.90"), new BigDecimal("35.00"));
+        detail.setId(70L);
+
+        InventoryReservation reservation = new InventoryReservation(detail, sampleUser);
+
+        when(orderRepository.findById(7L)).thenReturn(Optional.of(order));
+        when(currentUserProvider.getCurrentUser()).thenReturn(sampleUser);
+        when(orderDetailRepository.findByOrderIdWithVariant(7L)).thenReturn(List.of(detail));
+        when(inventoryReservationRepository.findById(70L)).thenReturn(Optional.of(reservation));
+
+        com.prisma.api.application.order.dto.UpdateOrderStatusRequest req =
+                new com.prisma.api.application.order.dto.UpdateOrderStatusRequest(ShippingStatus.CANCELLED, "Customer cancelled", null, null, null, null, null, null);
+
+        orderService.updateOrderStatus(7L, req);
+
+        assertEquals(ShippingStatus.CANCELLED, order.getShippingStatus());
+        assertEquals(ReservationStatus.RELEASED, reservation.getStatus());
+        assertNotNull(reservation.getEndedAt());
+        verify(inventoryReservationRepository).save(reservation);
+    }
+
+    @Test
     @DisplayName("Transición PREPARING -> SHIPPED nacional debe ser rechazada si el producto no está 100% pagado (RN06)")
     void transitionToShippedNationalRequiresPayment() {
         Order order = new Order("PED-2026-00002", sampleUser, OrderChannel.WHATSAPP, "Carlos Ruiz", "912345678", "Lima", "Ref", DeliveryScope.NATIONAL, PaymentMethod.YAPE);
